@@ -1,0 +1,19 @@
+# --- BACKEND (Python) ---
+backend/env/
+backend/__pycache__/
+backend/.env
+backend/*.pyc
+backend/artifacts/*.pth
+backend/artifacts/*.pt
+
+# --- FRONTEND (Node.js) ---
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/.env
+frontend/.env.local
+
+# --- LAINNYA ---
+.DS_Store
+*.zip
+*.log

@@ -1,70 +1,81 @@
+import logging
+import os
+
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from ml_service import InsectClassifier
-from gemini_service import GeminiExpert
-import os
 from dotenv import load_dotenv
 
-# Memuat environment variable dari file .env
+from ml_service import InsectClassifier
+from gemini_service import GeminiExpert
+
 load_dotenv()
 
-# Inisialisasi aplikasi FastAPI
-app = FastAPI(title="")
+app = FastAPI(
+    title="Insect Identification API",
+    description="Backend service untuk identifikasi serangga dan insight Gemini AI.",
+)
 
-# Konfigurasi CORS agar frontend dapat mengakses API
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"], 
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Inisialisasi kebutuhan model klasifikasi
-classifier = InsectClassifier(
-    model_path=""
-)
+MODEL_PATH = os.getenv("MODEL_PATH", "artifacts/insect_classifier.pt")
+LABELS_PATH = os.getenv("LABELS_PATH", "artifacts/labels.json")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 
-# Inisialisasi layanan Gemini AI
-gemini_expert = # dapatkan API Key
+try:
+    classifier = InsectClassifier(model_path=MODEL_PATH, labels_path=LABELS_PATH)
+except Exception as exc:
+    logging.error("Gagal memuat model klasifikasi: %s", exc)
+    classifier = None
+
+try:
+    gemini_expert = GeminiExpert(api_key=GEMINI_API_KEY)
+except Exception as exc:
+    logging.error("Gagal menginisialisasi GeminiExpert: %s", exc)
+    gemini_expert = None
+
 
 @app.post("/analyze")
-async def analyze_image(file: UploadFile = File(...)):
-
-    # Validasi apakah file yang diunggah berupa gambar
+@app.post("/predict")
+async def predict(file: UploadFile = File(...)):
     if not file.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="File harus berupa gambar")
-    
-    try:
-        
-        # Membaca file gambar
-        image_bytes = 
 
-        # Prediksi jenis serangga menggunakan model ML
-        predictions = 
-        
-        # Mengambil hasil prediksi terbaik
-        top_prediction = 
-        
-        # Mengambil informasi detail dari Gemini AI
+    if classifier is None:
+        raise HTTPException(status_code=500, detail="Model klasifikasi belum siap. Periksa konfigurasi backend.")
+
+    try:
+        prediction = classifier.predict(file.file)
+        top_prediction = prediction["top_prediction"]
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+    except Exception as exc:
+        logging.exception("Error saat inferensi gambar:")
+        raise HTTPException(status_code=500, detail="Terjadi kesalahan saat memproses gambar.")
+
+    if gemini_expert is None:
+        ai_insight = (
+            f"**{top_prediction}** berhasil diidentifikasi, tetapi layanan Gemini AI belum tersedia saat ini. "
+            "Silakan isi GEMINI_API_KEY di .env dan restart backend."
+        )
+    else:
         try:
             ai_insight = gemini_expert.get_insect_info(top_prediction)
-        except Exception as gemini_error:
-            print(f"Peringatan Gemini API: {gemini_error}")
-            # Contoh template pesan ketika Gemini gagal memberikan response
+        except Exception as exc:
+            logging.warning("Gemini API limit atau error: %s", exc)
             ai_insight = (
-                f"Sistem lokal kami berhasil mengidentifikasi serangga ini sebagai {top_prediction}. "
-                "Namun, layanan AI Explorer (Gemini) saat ini sedang mengalami lonjakan permintaan (High Demand) dari server pusat Google.\n\n"
-                "Silakan klik tombol analisis lagi dalam beberapa saat untuk memuat fakta unik dan detail famili serangga ini."
+                f"**{top_prediction}** berhasil diidentifikasi. Namun saat ini Gemini AI sedang terlalu sibuk atau tidak merespons. "
+                "Silakan coba lagi beberapa saat kemudian untuk mendapatkan detail taksonomi, habitat, dan fun fact."
             )
-        
-        # Mengembalikan hasil prediksi dan insight AI
-        return {
-            "predictions": predictions,
-            "top_prediction": top_prediction,
-            "ai_insight": ai_insight
-        }
-        
-    # Menangani error umum pada server
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+
+    return {
+        **prediction,
+        "ai_insight": ai_insight,
+    }
